@@ -282,3 +282,7 @@ python3 engine/calibrate.py --write     # 実際に測り直す
 ## ライセンス
 
 [MIT](./LICENSE)。
+
+## システム間の参照
+
+`engine/reference_ids.py` の validate(index, rows, fields) は最初の列を主キーとして重複、参照切れ、宣言外の列を拒否する。party は pty_、deal は dl_、person は per_ の後にランダムな UUID4 の小文字32桁を付ける。発行は各管理元で一度だけ行う。対応表をこのリポジトリに入れない。検査は利用側で行い、識別子をアクセス権の代わりにしない。
