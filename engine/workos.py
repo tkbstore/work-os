@@ -53,16 +53,23 @@ def _multiline_string(body: str, delim: str) -> str:
         body = body[1:]
     if delim == "'''":
         return body
+    return _decode_basic(body, multiline=True)
+
+
+def _decode_basic(body: str, *, multiline: bool = False) -> str:
+    """二重引用符の中だけを一度展開する。未対応のエスケープは拒否する。"""
     out, k = "", 0
     esc = {"n": '\n', "t": '\t', "r": '\r', '"': '"', '\\': '\\'}
     while k < len(body):
         ch = body[k]
+        if not multiline and ch == '"':
+            raise TomlSubsetError("文字列中に未エスケープの二重引用符")
         if ch != '\\':
             out += ch
             k += 1
             continue
         nxt = body[k + 1] if k + 1 < len(body) else ""
-        if nxt in ('\n' + '\r'):                       # 行末バックスラッシュは空白を畳む
+        if multiline and nxt in ('\n', '\r'):                       # 行末バックスラッシュは空白を畳む
             k += 1
             while k < len(body) and body[k] in (" " + '\t' + '\n' + '\r'):
                 k += 1
@@ -93,7 +100,7 @@ def _parse_value(raw: str):
 def _parse_scalar(raw: str):
     raw = raw.strip()
     if raw.startswith('"') and raw.endswith('"') and len(raw) >= 2:
-        return raw[1:-1].replace('\\"', '"')
+        return _decode_basic(raw[1:-1])
     if raw.startswith("'") and raw.endswith("'") and len(raw) >= 2:
         return raw[1:-1]
     if raw in ("true", "false"):
@@ -110,20 +117,29 @@ def _as_int(raw: str) -> int:
     return int(raw, 0) if raw.lower().startswith(("0x", "0o", "0b")) else int(raw)
 
 
-def _depth(text: str) -> int:
-    """引用符の外側だけを数えた [ { の深さ。
-
-    文字列の中の `\\[` を配列の括弧として数えていたのが、レーンが消えた原因。
-    """
-    depth, quote = 0, ""
-    for ch in text:
-        if quote:
+def _outside_quotes(text: str):
+    """括弧・区切り・コメントを認識できる位置を返す。単引用符内の \\ は文字。"""
+    quote = ""
+    escaped = False
+    for i, ch in enumerate(text):
+        if escaped:
+            escaped = False
+        elif quote == '"' and ch == '\\':
+            escaped = True
+        elif quote:
             if ch == quote:
                 quote = ""
-            continue
-        if ch in "\"'":
+        elif ch in "\"'":
             quote = ch
-        elif ch in "[{":
+        else:
+            yield i, ch
+
+
+def _depth(text: str) -> int:
+    """引用符の外側だけを数えた [ { の深さ。"""
+    depth = 0
+    for _, ch in _outside_quotes(text):
+        if ch in "[{":
             depth += 1
         elif ch in "]}":
             depth -= 1
@@ -153,30 +169,17 @@ def _bare_key(key: str) -> str:
 
 def _split_items(body: str) -> list[str]:
     """引用符と入れ子の外側のカンマだけで割る。"""
-    items, buf, quote, depth = [], "", "", 0
-    for ch in body:
-        if quote:
-            buf += ch
-            if ch == quote:
-                quote = ""
-            continue
-        if ch in "\"'":
-            quote = ch
-            buf += ch
-        elif ch in "[{":
+    items, start, depth = [], 0, 0
+    for i, ch in _outside_quotes(body):
+        if ch in "[{":
             depth += 1
-            buf += ch
         elif ch in "]}":
             depth -= 1
-            buf += ch
         elif ch == "," and depth == 0:
-            items.append(buf)
-            buf = ""
-        else:
-            buf += ch
-    if buf.strip():
-        items.append(buf)
-    return [i for i in items if i.strip()]
+            items.append(body[start:i])
+            start = i + 1
+    items.append(body[start:])
+    return [item for item in items if item.strip()]
 
 
 def _split_array(body: str) -> list:
@@ -184,21 +187,10 @@ def _split_array(body: str) -> list:
 
 
 def _strip_comment(line: str) -> str:
-    out, quote = "", ""
-    for ch in line:
-        if quote:
-            out += ch
-            if ch == quote:
-                quote = ""
-            continue
-        if ch in "\"'":
-            quote = ch
-            out += ch
-        elif ch == "#":
-            break
-        else:
-            out += ch
-    return out
+    for i, ch in _outside_quotes(line):
+        if ch == "#":
+            return line[:i]
+    return line
 
 
 def _mini_toml(text: str) -> dict:
