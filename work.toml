@@ -9,7 +9,7 @@ enforcement = "warn"
 
 [extends]
 domain_repo    = ""
-kernel_version = "0.5.1"
+kernel_version = "0.5.2"
 
 [layers]
 kernel      = [
